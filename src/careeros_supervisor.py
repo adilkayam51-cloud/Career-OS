@@ -132,11 +132,26 @@ def execute(worker,task,q,root,repo,local_execution):
     rid="sched-"+task["id"]
     launcher=["/bin/bash",str(repo/"scripts/Start_CareerOS.command")]
     if worker=="pathlattice":
-        return subprocess_run(launcher+["pathlattice","--run-id",rid,"--respect-cadence"],q,worker,task["id"],root)
+        public=Path.home()/"Library/Application Support/PathLattice"
+        return subprocess_run([sys.executable,"-m","src.pathlattice_local","--registry",str(public/"registry.xlsx"),
+            "--graph",str(public/"canonical-graph.json"),"--config",str(public/"sources.json"),
+            "--data-dir",str(public),"--run-id",rid,"--respect-cadence"],q,worker,task["id"],root)
     if worker=="genlead" and local_execution:
         return subprocess_run(launcher+["research",rid,"--budget","20"],q,worker,task["id"],root)
     if worker=="weekly-public":
-        return "review-required","weekly public synthesis not connected; inspect public checkpoints"
+        # Public aggregate only; no private data, no unsubstantiated trend claims.
+        public=Path.home()/"Library/Application Support/PathLattice"
+        state=public/"state.sqlite"
+        if not state.is_file():return "review-required","public observation database missing"
+        with contextlib.closing(sqlite3.connect(state.resolve().as_uri()+"?mode=ro",uri=True)) as db:
+            end=utcnow();start=end-dt.timedelta(days=7);prior=start-dt.timedelta(days=7)
+            def count(a,b):
+                return dict(db.execute("""SELECT o.signal,count(DISTINCT o.id) FROM pl_seen s JOIN pl_observations o ON o.id=s.observation
+                    WHERE s.seen>=? AND s.seen<? GROUP BY o.signal""",(stamp(a),stamp(b))))
+            report={"window_start":stamp(start),"window_end":stamp(end),"observations_by_signal":count(start,end),
+                "prior_observations_by_signal":count(prior,start),"interpretation":"Coverage counts, not market growth; independent source and period comparability review required."}
+        atomic_json(root/("weekly-"+rid+".json"),report)
+        return "review-required","public coverage summary saved; substantive weekly review pending"
     if worker=="tracker":
         return "review-required","canonical Tracker Sync remains external; no automatic reconciliation claimed"
     if worker=="career-review":
@@ -169,6 +184,6 @@ def main():
                 try:status,detail=execute(a.worker,task,q,a.root,a.repo,a.local_execution)
                 except Exception as exc:status,detail="failed",type(exc).__name__
                 q.finish(task["id"],status,detail,utcnow());q.beat(a.worker,task["id"],status,utcnow())
-        atomic_json(a.root/"status.json",q.status())
+        atomic_json(a.root/(a.worker+"-status.json"),q.status())
     finally:q.close()
 if __name__=="__main__":main()
