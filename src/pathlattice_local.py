@@ -7,6 +7,7 @@ from .pathlattice_controller import Controller,digest
 from .pathlattice_ats import adapter,PROVIDERS
 from .pathlattice_public import public_adapter
 from .pathlattice_issuer import issuer_feed
+from .pathlattice_graph import load_graph, relationship_context
 
 OFFICIAL={"S063","S064","S065","S067","S091","S096"}
 SUPPORTED=set(PROVIDERS)|OFFICIAL
@@ -57,6 +58,7 @@ def checkpoint(c,registry,configured,extension_ids):
         configured_registered_sources=len(configured),extension_sources=len(extension_ids),
         canonical_signals_registered=len(registry["signals"]),parameters_registered=len(registry["parameters"]),
         canonical_graph_loaded=registry["canonical_edges"] is not None,
+        graph_sha256=registry.get("graph_sha256"),relationship_context=relationship_context(registry,observations),
         source_health=health,observations=observations,
         interpretation="New observation IDs are not necessarily new vacancies, funding, or market changes. No weighted score or vacancy closures inferred. No workbook sync performed.")
 def execute(registry,config,state,run_id,*,max_sources=None,json_fetch=None,feed_fetch=None,sec_agent=None):
@@ -64,7 +66,7 @@ def execute(registry,config,state,run_id,*,max_sources=None,json_fetch=None,feed
     sources,feeds=validate_config(config,registered)
     active={s for s,v in sources.items() if v}
     c=Controller(str(state),run_id,registered+sorted(feeds),[s["Signal ID"] for s in registry["signals"]],
-                 registry_fingerprint=digest([registry["workbook_sha256"],config]))
+                 registry_fingerprint=digest([registry["workbook_sha256"],registry.get("graph_sha256"),config]))
     try:
         # Explicitly distinguish absent configuration from a genuine network attempt.
         with c.db:
@@ -78,6 +80,7 @@ def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--registry",required=True)
     p.add_argument("--config",required=True)
+    p.add_argument("--graph",required=True,help="Canonical v1.1 JSON; never substitute legacy relationships")
     p.add_argument("--data-dir",default=str(Path.home()/"Library/Application Support/PathLattice"))
     p.add_argument("--run-id",help="Supply existing run ID to resume; omit for new run")
     p.add_argument("--max-sources",type=int,default=20)
@@ -94,6 +97,7 @@ def main(argv=None):
         import re
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}",rid): p.error("invalid run ID")
         registry=load_registry(args.registry)
+        registry.update(load_graph(args.graph,registry))
         config=json.loads(Path(args.config).read_text())
         print("Run ID:",rid,flush=True)
         atomic_json(d/"current-run.json",{"run_id":rid,"started_at":datetime.now(timezone.utc).isoformat()})
