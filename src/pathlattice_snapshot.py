@@ -64,11 +64,14 @@ def validate_snapshot(bundle,c,now=None):
 def import_snapshot(bundle,registry,state):
     ids=[s["Source ID"] for s in registry["sources"]]
     if not set(SCOPE)<=set(ids) or not registry.get("canonical_edges"): raise ValueError("actual registry and graph required")
+    # Reject malformed snapshots before touching the durable database.
+    probe=Controller(":memory:","validation",ids,[s["Signal ID"] for s in registry["signals"]])
+    try: health,rows=validate_snapshot(bundle,probe)
+    finally: probe.close()
     rid="acceptance-"+bundle["content_sha256"][:24]
     c=Controller(str(state),rid,ids,[s["Signal ID"] for s in registry["signals"]],
         registry_fingerprint=digest(["acceptance-import",registry["workbook_sha256"],registry.get("graph_sha256"),sorted(SCOPE)]))
     try:
-        health,rows=validate_snapshot(bundle,c)
         with c.db:
             c.db.execute("""CREATE TABLE IF NOT EXISTS pl_acceptance_imports(
             digest TEXT PRIMARY KEY,run_id TEXT UNIQUE,runner_id TEXT,generated_at TEXT,imported_at TEXT)""")
