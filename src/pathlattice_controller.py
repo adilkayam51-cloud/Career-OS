@@ -5,6 +5,7 @@ import json
 import sqlite3
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
+from .pathlattice_network import classify
 
 def now():
     return datetime.now(timezone.utc).isoformat()
@@ -78,17 +79,16 @@ class Controller:
                 reason,status="no_reviewed_adapter_or_configuration","unconfigured"
                 break
             except PermissionError as exc:
-                reason,status=str(exc)[:240] or "permission_or_access_denied","blocked"
+                reason,_=classify(exc)
+                status="blocked"
                 break
-            except (TimeoutError,ConnectionError):
-                reason,status="transient_provider_failure","failed"
-                if attempt<retries:
+            except Exception as exc:
+                reason,retryable=classify(exc)
+                status="failed"
+                if retryable and attempt<retries:
                     import time
                     time.sleep(2**attempt)
                     continue
-                break
-            except Exception as exc:
-                reason,status=type(exc).__name__,"failed"
                 break
         with self.db:
             self.db.execute("UPDATE pl_tasks SET status=?,reason=?,updated=? WHERE run=? AND source=?",(status,reason,now(),self.run_id,source))
