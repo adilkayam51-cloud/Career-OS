@@ -9,6 +9,7 @@ from .pathlattice_public import public_adapter
 from .pathlattice_issuer import issuer_feed
 from .pathlattice_graph import load_graph, relationship_context
 from .pathlattice_changes import delta, candidate_queue
+from .pathlattice_cadence import due_plan
 
 OFFICIAL={"S063","S064","S065","S067","S091","S096"}
 SUPPORTED=set(PROVIDERS)|OFFICIAL
@@ -63,7 +64,7 @@ def checkpoint(c,registry,configured,extension_ids):
         source_health=health,observations=observations,
         comparable_snapshot_deltas=delta(c,observations),public_research_candidates=candidate_queue(observations),
         interpretation="New observation IDs are not necessarily new vacancies, funding, or market changes. No weighted score or vacancy closures inferred. No workbook sync performed.")
-def execute(registry,config,state,run_id,*,max_sources=None,json_fetch=None,feed_fetch=None,sec_agent=None):
+def execute(registry,config,state,run_id,*,max_sources=None,json_fetch=None,feed_fetch=None,sec_agent=None,respect_cadence=False):
     registered=[s["Source ID"] for s in registry["sources"]]
     sources,feeds=validate_config(config,registered)
     active={s for s,v in sources.items() if v}
@@ -75,8 +76,15 @@ def execute(registry,config,state,run_id,*,max_sources=None,json_fetch=None,feed
             for sid in registered:
                 if sid not in active:
                     c.db.execute("UPDATE pl_tasks SET status='unconfigured',reason='no reviewed adapter/configuration' WHERE run=? AND source=? AND status='pending'",(run_id,sid))
+        cadence=due_plan(c,active|set(feeds)) if respect_cadence else {}
+        with c.db:
+            for sid,plan in cadence.items():
+                if not plan["due"]:
+                    c.db.execute("UPDATE pl_tasks SET status='deferred',reason=? WHERE run=? AND source=? AND status='pending'",(plan["reason"],run_id,sid))
         c.run(make_fetch(sources,feeds,json_fetch=json_fetch,feed_fetch=feed_fetch,sec_agent=sec_agent),max_sources=max_sources)
-        return checkpoint(c,registry,active,set(feeds))
+        result=checkpoint(c,registry,active,set(feeds))
+        result["cadence_plan"]=cadence
+        return result
     finally: c.close()
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__)
@@ -86,6 +94,7 @@ def main(argv=None):
     p.add_argument("--data-dir",default=str(Path.home()/"Library/Application Support/PathLattice"))
     p.add_argument("--run-id",help="Supply existing run ID to resume; omit for new run")
     p.add_argument("--max-sources",type=int,default=20)
+    p.add_argument("--respect-cadence",action="store_true")
     args=p.parse_args(argv)
     if not 0<=args.max_sources<=120: p.error("max-sources must be between 0 and 120")
     os.umask(0o077)
@@ -103,7 +112,7 @@ def main(argv=None):
         config=json.loads(Path(args.config).read_text())
         print("Run ID:",rid,flush=True)
         atomic_json(d/"current-run.json",{"run_id":rid,"started_at":datetime.now(timezone.utc).isoformat()})
-        result=execute(registry,config,d/"state.sqlite",rid,max_sources=args.max_sources,sec_agent=os.environ.get("PATHLATTICE_SEC_USER_AGENT"))
+        result=execute(registry,config,d/"state.sqlite",rid,max_sources=args.max_sources,sec_agent=os.environ.get("PATHLATTICE_SEC_USER_AGENT"),respect_cadence=args.respect_cadence)
         path=d/("checkpoint-"+rid+".json")
         atomic_json(path,result)
         print(json.dumps({k:v for k,v in result.items() if k not in {"observations","source_health","public_research_candidates"}},indent=2))
