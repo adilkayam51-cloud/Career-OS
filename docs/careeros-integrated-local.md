@@ -30,3 +30,26 @@ Before publish, place a local PathLattice/public-reviews.json list (empty list [
 ## Scheduling and remaining acceptance
 Existing GenLead schedule 09/13/17/23 IST and Tracker Sync 08/12/16/22 IST remain active. PathLattice daily 07/11/15/21 and weekly Monday 19 IST remain paused. Do not enable another scheduler that duplicates active work. Before migration, validate launchd, source cadences, heartbeat and conflict recovery, then explicitly agree a scheduler cutover. Never let the public engine depend on personal execution or the private engine depend on public feed availability.
 Remaining: live permission-reviewed data acquisition (prior DNS failures), public evidence reviewer and source coverage, automatic source expansion with bounded budgets, independent discovery/verification workers, trustworthy complete current historical suppression reconciliation, entity/alias resolver and actual verified email qualification, validated private packet formation and exact authorization, version-safe canonical workbook merge/readback, authenticated receipt integration, comparative yield metrics, monitoring and user-approved scheduling. Existing gateway is staging, not production. No production merge/deployment or schedule modification from this branch.
+
+
+## Live connectivity and durable public acceptance import
+The network restriction in ChatGPT is not changed. A bounded standard GitHub
+Actions connectivity test (not a production crawler or recurring schedule)
+accesses BLS, World Bank and GOV.UK with their documented official APIs.
+Its optional official-acceptance.json artifact is retained for seven days.
+Download only from the known repository's successful acceptance workflow,
+check the run ID and source health, unzip locally, then:
+```sh
+bash scripts/Start_CareerOS.command import-public-test /path/to/official-acceptance.json
+```
+This imports into local PathLattice state.sqlite with original observation
+timestamps, fixed source scope, content hash validation and stable import run
+ID; duplicates are idempotent. The checkpoint records zero local network
+attempts and explicitly identifies the acquisition origin. The checksum is not
+a signature; do not accept files from untrusted parties. Imported test baselines
+are segregated from ordinary live-run comparisons by registry fingerprint.
+Historical observations are not new market events. The normal publish command
+still requires evidence and reuse review; unknown release dates and stale
+events are not eligible for actionable hints. No automatic employer targeting,
+private data or applications are created. Actual local Mac connectivity still
+requires execution of the normal pathlattice stage with reviewed sources.
