@@ -7,7 +7,7 @@ from .careeros_supervisor import SCHEDULE,PUBLIC
 
 def generate(output,repo,python,home,private_execution=False):
     output=Path(output);output.mkdir(parents=True,exist_ok=True)
-    repo=Path(repo).resolve();python=Path(python).resolve();home=Path(home).resolve()
+    repo=Path(repo).resolve();python=Path(python).absolute();home=Path(home).resolve()
     records=[]
     for worker in SCHEDULE:
         scope="public" if worker in PUBLIC else "private"
