@@ -1,0 +1,29 @@
+name: One-time handoff source snapshot
+on:
+  push:
+    branches: [handoff/2026-12-15]
+    paths: ['.github/workflows/handoff-snapshot.yml']
+permissions:
+  contents: read
+jobs:
+  archive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: f4fb171e0447dcacfa4251648688587366fe0a6a
+          fetch-depth: 0
+      - name: Archive pinned public source tree and commit history
+        run: |
+          mkdir -p handoff-export
+          git archive --format=zip --output=handoff-export/source.zip HEAD
+          git rev-parse HEAD > handoff-export/commit.txt
+          git log --format='%H %aI %s' > handoff-export/history.txt
+          git ls-tree -r HEAD > handoff-export/tree.txt
+          sha256sum handoff-export/source.zip > handoff-export/archive.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: careeros-pinned-source
+          path: handoff-export/
+          retention-days: 7
