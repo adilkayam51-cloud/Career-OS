@@ -21,8 +21,8 @@ def workbook(path):
     for i in range(50): s.append([f"X{i}","fixture"])
     b.create_sheet("Daily Runbook")
     s=b.create_sheet("Canonical Signal Registry")
-    s.append(["Schema Version","Signal ID","Weight %"])
-    for i in range(1,21): s.append(["1.0.0-architecture",f"P{i:02}",5])
+    s.append(["Schema Version","Signal ID","Weight %","Canonical Name"])
+    for i in range(1,21): s.append(["1.0.0-architecture",f"P{i:02}",5,f"Signal {i}"])
     s=b.create_sheet("Legacy Signal Mapping")
     s.append(["Legacy version","Old ID","Canonical targets"])
     for i in range(1,21): s.append(["legacy",f"P{i:02}","P01"])
@@ -69,3 +69,25 @@ def test_invalid_permission_and_unknown_sources():
 def test_invalid_stats_and_xml():
     with pytest.raises(ValueError): public_adapter("S067",[{"country":"IND","indicator":"SL.UEM.TOTL.ZS","signal":"P06","unit":"percent","permission_confirmed":True}],fetch=lambda _:[{"pages":2},[]])
     with pytest.raises(ValueError): parse_feed(b"<!DOCTYPE rss><rss/>",{})
+
+def test_cli_empty_config_and_resume(tmp_path,capsys):
+    from src.pathlattice_local import main
+    import subprocess
+    x=tmp_path/"registry.xlsx"; workbook(x)
+    reg=load_registry(x)
+    graph={"schema_name":"PathLattice_Canonical_Public_Signals","schema_version":"1.1.0",
+        "signals":[{"signal_id":s["Signal ID"],"name":s["Canonical Name"],"weight_pct":s["Weight %"]} for s in reg["signals"]],
+        "source_registry":[{"source_id":s["Source ID"],"name":s["Source"]} for s in reg["sources"]],
+        "directed_signal_edges":[{"from":f"P{i:02}","to":f"P{j:02}","type":"fixture"} for i in (1,2) for j in range(3,21)]}
+    g=tmp_path/"graph.json";g.write_text(json.dumps(graph))
+    cfg=tmp_path/"sources.json";cfg.write_text('{"sources":{}}')
+    data=tmp_path/"data"
+    args=["--registry",str(x),"--graph",str(g),"--config",str(cfg),"--data-dir",str(data),"--run-id","smoke"]
+    assert main(args)==2
+    p=data/"checkpoint-smoke.json"
+    checkpoint=json.loads(p.read_text())
+    assert checkpoint["report"]["unconfigured"]==100 and checkpoint["report"]["attempted"]==0
+    assert checkpoint["canonical_graph_loaded"] is True and checkpoint["observations"]==[]
+    assert main(args)==2
+    assert json.loads(p.read_text())["report"]==checkpoint["report"]
+    subprocess.run(["bash","-n","scripts/Start_PathLattice.command"],check=True)
