@@ -16,4 +16,12 @@ jobs:
         with:
           python-version: '3.12'
       - name: Test three official APIs and local SQLite persistence
-        run: python -m src.pathlattice_connectivity_smoke
+        run: python -m src.pathlattice_connectivity_smoke --export official-acceptance.json
+      - name: Retain public-only acceptance artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pathlattice-official-acceptance
+          path: official-acceptance.json
+          if-no-files-found: error
+          retention-days: 7
