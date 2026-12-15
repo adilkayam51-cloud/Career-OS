@@ -8,6 +8,7 @@ from .pathlattice_ats import adapter,PROVIDERS
 from .pathlattice_public import public_adapter
 from .pathlattice_issuer import issuer_feed
 from .pathlattice_graph import load_graph, relationship_context
+from .pathlattice_changes import delta, candidate_queue
 
 OFFICIAL={"S063","S064","S065","S067","S091","S096"}
 SUPPORTED=set(PROVIDERS)|OFFICIAL
@@ -60,6 +61,7 @@ def checkpoint(c,registry,configured,extension_ids):
         canonical_graph_loaded=registry["canonical_edges"] is not None,
         graph_sha256=registry.get("graph_sha256"),relationship_context=relationship_context(registry,observations),
         source_health=health,observations=observations,
+        comparable_snapshot_deltas=delta(c,observations),public_research_candidates=candidate_queue(observations),
         interpretation="New observation IDs are not necessarily new vacancies, funding, or market changes. No weighted score or vacancy closures inferred. No workbook sync performed.")
 def execute(registry,config,state,run_id,*,max_sources=None,json_fetch=None,feed_fetch=None,sec_agent=None):
     registered=[s["Source ID"] for s in registry["sources"]]
@@ -104,7 +106,7 @@ def main(argv=None):
         result=execute(registry,config,d/"state.sqlite",rid,max_sources=args.max_sources,sec_agent=os.environ.get("PATHLATTICE_SEC_USER_AGENT"))
         path=d/("checkpoint-"+rid+".json")
         atomic_json(path,result)
-        print(json.dumps({k:v for k,v in result.items() if k not in {"observations","source_health"}},indent=2))
+        print(json.dumps({k:v for k,v in result.items() if k not in {"observations","source_health","public_research_candidates"}},indent=2))
         print("Checkpoint:",path)
         return 0 if result["report"]["coverage_complete"] else 2
 if __name__=="__main__": raise SystemExit(main())
