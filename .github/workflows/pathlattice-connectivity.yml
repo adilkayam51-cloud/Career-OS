@@ -1,0 +1,19 @@
+name: PathLattice bounded live connectivity
+on:
+  workflow_dispatch:
+  push:
+    branches: [integration/careeros-local]
+    paths: ['.github/workflows/pathlattice-connectivity.yml']
+permissions:
+  contents: read
+jobs:
+  public-api-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test three official APIs and local SQLite persistence
+        run: python -m src.pathlattice_connectivity_smoke
