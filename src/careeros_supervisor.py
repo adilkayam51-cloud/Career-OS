@@ -50,6 +50,7 @@ class Queue:
         if worker not in SCHEDULE or (worker in PUBLIC)!=(self.scope=="public"): raise ValueError("worker scope mismatch")
     def enqueue(self,worker,kind,ref,due):
         self.check(worker)
+        if kind!="slot" and (self.scope!="private" or EVENTS.get(kind)!=worker): raise ValueError("event scope mismatch")
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}",ref): raise ValueError("opaque reference required")
         task=key(worker,kind,ref)
         with self.db:
@@ -62,7 +63,9 @@ class Queue:
         # No pre-install backfill. After sleep, coalesce missed windows into the latest slot.
         if slot<activated:return None
         grace=dt.timedelta(days=2) if worker=="weekly-public" else dt.timedelta(hours=3)
-        if now-slot>grace:return None
+        if now-slot>grace:
+            with self.db:self.db.execute("UPDATE tasks SET status='coalesced',ended=?,detail='missed grace window' WHERE worker=? AND kind='slot' AND status='queued' AND due<?",(stamp(now),worker,stamp(now-grace)))
+            return None
         ref=slot.strftime("%Y%m%dT%H%M")
         task=self.enqueue(worker,"slot",ref,slot)
         with self.db:
@@ -137,7 +140,7 @@ def execute(worker,task,q,root,repo,local_execution):
             "--graph",str(public/"canonical-graph.json"),"--config",str(public/"sources.json"),
             "--data-dir",str(public),"--run-id",rid,"--respect-cadence"],q,worker,task["id"],root)
     if worker=="genlead" and local_execution:
-        return subprocess_run(launcher+["research",rid,"--budget","20"],q,worker,task["id"],root)
+        return subprocess_run(launcher+["research",rid,"--budget","20" if task["kind"]=="slot" else "5"],q,worker,task["id"],root)
     if worker=="weekly-public":
         # Public aggregate only; no private data, no unsubstantiated trend claims.
         public=Path.home()/"Library/Application Support/PathLattice"
@@ -155,8 +158,36 @@ def execute(worker,task,q,root,repo,local_execution):
     if worker=="tracker":
         return "review-required","canonical Tracker Sync remains external; no automatic reconciliation claimed"
     if worker=="career-review":
-        return "review-required","private review requested; no application or approval performed"
+        inbox=Path.home()/"Library/Application Support/CareerOS/review-inbox.sqlite"
+        if not inbox.is_file():return "review-required","private review inbox missing"
+        with contextlib.closing(sqlite3.connect(inbox.resolve().as_uri()+"?mode=ro",uri=True)) as db:
+            counts=dict(db.execute("SELECT stage,count(*) FROM review_inbox GROUP BY stage"))
+        atomic_json(root/("review-"+rid+".json"),{"stage_counts":counts,"applications":0,"authorization":"none"})
+        return "review-required","private review counts saved; independent qualification required"
     return "review-required","local GenLead disabled pending explicit scheduler cutover"
+
+def observe_private_events(q,worker,now,home=None):
+    """Observe validated public hints or private inbox IDs; no payload crosses back."""
+    base=(home or Path.home())/"Library/Application Support"
+    if worker=="genlead":
+        from .public_intelligence_gateway import consume
+        path=base/"PathLattice/PublicHandoff/signals.json"
+        if not path.is_file():return
+        try:hints=consume(json.loads(path.read_text()),now)
+        except (OSError,ValueError,KeyError,TypeError):return
+        refs=sorted({x["observation_id"] for x in hints if x["employer_domain"] and x["action"]=="research"})
+        if not refs:return
+        ref=key("reviewed",*refs)
+        if q.db.execute("SELECT 1 FROM tasks WHERE worker='genlead' AND kind='reviewed-public-signal' AND due>=?",(stamp(now-dt.timedelta(hours=4)),)).fetchone():return
+        q.event("reviewed-public-signal",ref,now)
+    elif worker=="career-review":
+        path=base/"CareerOS/review-inbox.sqlite"
+        if not path.is_file():return
+        try:
+            with contextlib.closing(sqlite3.connect(path.resolve().as_uri()+"?mode=ro",uri=True)) as db:
+                refs=sorted(r[0] for r in db.execute("SELECT id FROM review_inbox WHERE stage='REVIEW_REQUIRED'"))
+        except sqlite3.Error:return
+        if refs:q.event("private-lead-staged",key("review",*refs),now)
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
@@ -178,6 +209,7 @@ def main():
         with worker_lock(a.root,a.worker) as acquired:
             if not acquired:return
             q.recover(a.worker,utcnow());q.schedule(a.worker,utcnow())
+            if a.scope=="private":observe_private_events(q,a.worker,utcnow())
             task=q.claim(a.worker,utcnow())
             q.beat(a.worker,task["id"] if task else None,"idle" if not task else "starting",utcnow())
             if task:
