@@ -98,7 +98,7 @@ class Controller:
         count=0
         for source in self.sources:
             status=self.db.execute("SELECT status FROM pl_tasks WHERE run=? AND source=?",(self.run_id,source)).fetchone()[0]
-            if status in ("ok","blocked","unconfigured"): continue
+            if status in ("ok","blocked","unconfigured","deferred"): continue
             if max_sources is not None and count>=max_sources: break
             self.scan(source,fetch)
             count+=1
@@ -114,7 +114,7 @@ class Controller:
         WHERE p.observation=s.observation AND pr.started<cr.started)""",(self.run_id,)).fetchone()[0]
         signals=self.db.execute("SELECT count(DISTINCT o.signal) FROM pl_seen s JOIN pl_observations o ON o.id=s.observation WHERE s.run=?",(self.run_id,)).fetchone()[0]
         return dict(run_id=self.run_id,registered=len(self.sources),accessible=rows.get("ok",0),
-                    blocked=rows.get("blocked",0),failed=rows.get("failed",0),unconfigured=rows.get("unconfigured",0),
+                    blocked=rows.get("blocked",0),failed=rows.get("failed",0),unconfigured=rows.get("unconfigured",0),deferred=rows.get("deferred",0),
                     attempted=sum(rows.get(k,0) for k in ("ok","blocked","failed","running")),
                     pending=rows.get("pending",0)+rows.get("running",0),
                     observations=observed,new_observation_ids=fresh,signals_observed=signals,
