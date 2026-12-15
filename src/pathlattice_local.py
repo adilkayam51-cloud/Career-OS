@@ -84,6 +84,10 @@ def execute(registry,config,state,run_id,*,max_sources=None,json_fetch=None,feed
         c.run(make_fetch(sources,feeds,json_fetch=json_fetch,feed_fetch=feed_fetch,sec_agent=sec_agent),max_sources=max_sources)
         result=checkpoint(c,registry,active,set(feeds))
         result["cadence_plan"]=cadence
+        if respect_cadence:
+            rep=result["report"]
+            held=sum(p["reason"]=="blocked_requires_reviewed_configuration_change" for p in cadence.values())
+            result["scheduled_cycle_complete"]=bool(active or feeds) and not (rep["failed"] or rep["blocked"] or rep["pending"] or held)
         return result
     finally: c.close()
 def main(argv=None):
@@ -117,5 +121,5 @@ def main(argv=None):
         atomic_json(path,result)
         print(json.dumps({k:v for k,v in result.items() if k not in {"observations","source_health","public_research_candidates"}},indent=2))
         print("Checkpoint:",path)
-        return 0 if result["report"]["coverage_complete"] else 2
+        return 0 if (result.get("scheduled_cycle_complete") if args.respect_cadence else result["report"]["coverage_complete"]) else 2
 if __name__=="__main__": raise SystemExit(main())
