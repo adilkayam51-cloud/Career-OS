@@ -62,6 +62,10 @@ class SQLiteStore:
         item = con.execute('SELECT job_json FROM jobs WHERE job_key=?',(key,)).fetchone()
         return json.loads(item['job_json']) if item else None
 
+    def lock_job(self, con, key):
+        # The caller's BEGIN IMMEDIATE already serializes local test writes.
+        return None
+
     def event(self, con, key, kind, when, data=None):
         con.execute('INSERT INTO event_log(job_key,event_type,metadata_json,recorded_at) VALUES(?,?,?,?)',
                     (key,kind,canonical_json(data or {}),when))
@@ -134,6 +138,11 @@ class PostgresStore:
             return None
         value = item['job_json']
         return json.loads(value) if isinstance(value, str) else value
+
+    def lock_job(self, con, key):
+        # Serialize transitions on one canonical job within the transaction.
+        # Acquires no session-level lock and is compatible with pooling.
+        con.execute('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', (key,))
 
     def event(self, con, key, kind, when, data=None):
         con.execute('INSERT INTO event_log(job_key,event_type,metadata_json,recorded_at) VALUES(?,?,?,?)',

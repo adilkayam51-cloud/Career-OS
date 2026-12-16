@@ -4,7 +4,7 @@ This repository contains an **approval/receipt staging service**, not a restored
 
 ## Capabilities
 
-- Canonical employer-job identity, eligibility policy and 45-day previous-application guardrails.
+- Canonical employer-job identity, verified whole-history suppression and private-policy qualification gates; a recent-window check alone is insufficient.
 - An exact job + CV hash + form answer + terms digest approval packet.
 - Independent, externally provisioned approval-verifier and receipt-verifier credentials.
 - Atomic authorization of a **single** attempt per candidate + employer + provider job ID. Retrying unknown external submissions is blocked.
@@ -61,3 +61,11 @@ Only random keys in a private environment store, never in GitHub or client JS. A
 - Production `CareerOS v0.4.0` and the canonical Library remain separate. No redeployment, applicant email, employer ATS submit or production migration has occurred.
 
 Security configuration (all private, never frontend/public repo): `DATABASE_URL`, `CAREEROS_API_KEY`, `CAREEROS_APPROVAL_VERIFIER_KEY`, `CAREEROS_CONSENT_HMAC_KEY`, `CAREEROS_RECEIPT_VERIFIER_KEY`. Never use fake tokens in a live deployment. Per-role user approval still applies. Testing can use the fake fixture signer inside `src/consent.py` only locally.
+
+## V14 gateway repair (staging only)
+
+- A job is ineligible unless the trusted private workflow supplies whole-history duplicate clearance, a clear suppression state, verified qualification, a ledger revision and evidence reference. Legacy `clear_45d` records fail closed. Employer aliases, size, role, pay, location, protection, CV lock and current authorization must be checked by the private policy/approval service; no personal policy values are stored here.
+- Qualification observations must be timezone-aware and at most 24 hours old; the gateway rechecks eligibility immediately before attempt authorization. The signed packet hash binds the entire job/evidence snapshot, so changed evidence invalidates the old packet. A trusted independent verifier remains required; client-supplied flags alone are not independent evidence. The private executor must recheck the current ledger and permissions before any real external action.
+- PostgreSQL writes serialize by job with transaction-scoped advisory locks; SQLite still uses BEGIN IMMEDIATE only in local tests. The existing schema migration remains gated and must not be force-applied. No migration, production deployment or real external submission was performed by this patch.
+- Local regression coverage exercises stale evidence, protected and legacy duplicate states, exact approval, receipt attestation and UNKNOWN retry protection. The production PostgreSQL path still requires isolated integration testing with migrated staging tables, an independent verifier and real receipt bridge before release.
+

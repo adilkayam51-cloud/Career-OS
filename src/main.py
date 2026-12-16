@@ -73,7 +73,11 @@ class Job(BaseModel):
     official_live_jd_verified: bool = False
     hard_requirements_verified: bool = False
     hard_fit_evidence: list[str] = Field(default_factory=list)
-    prior_application_state: Literal['clear_45d','duplicate','unknown'] = 'unknown'
+    prior_application_state: Literal['clear_whole_history','clear_45d','duplicate','unknown'] = 'unknown'
+    suppression_state: Literal['clear','protected','excluded','duplicate','unknown'] = 'unknown'
+    qualification_state: Literal['verified','recovery','excluded','unknown'] = 'unknown'
+    qualification_evidence_ref: str | None = Field(default=None,min_length=3,max_length=500)
+    ledger_revision: str | None = Field(default=None,min_length=1,max_length=100)
     work_location_feasible: bool = False
     compensation_incompatible: bool = False
     additional_required_input: bool = False
@@ -171,6 +175,7 @@ def upsert_job(job:Job):
     stamp=now_utc().isoformat()
     with store().connection() as db:
         db.execute('BEGIN IMMEDIATE')
+        store().lock_job(db,key)
         old=store().get_job(db,key)
         if old and old!=data:
             # Once an external attempt may exist, role identity and lane are immutable.
@@ -191,6 +196,7 @@ def approve(approval:Approval):
     stamp=now_utc().isoformat()
     with store().connection() as db:
         db.execute('BEGIN IMMEDIATE')
+        store().lock_job(db,approval.job_key)
         job=store().get_job(db,approval.job_key)
         if not job: raise HTTPException(status_code=404,detail='No such job')
         issues=eligibility_issues(job)
@@ -220,6 +226,13 @@ def approve(approval:Approval):
 def authorize(attempt:Attempt):
     with store().connection() as db:
         db.execute('BEGIN IMMEDIATE')
+        store().lock_job(db,attempt.job_key)
+        job=store().get_job(db,attempt.job_key)
+        if not job:
+            raise HTTPException(status_code=404,detail='No such job')
+        issues=eligibility_issues(job)
+        if issues:
+            raise HTTPException(status_code=409,detail={'eligibility_blockers':issues})
         approval=db.execute('SELECT packet_hash,invalidated FROM approvals WHERE job_key=?',(attempt.job_key,)).fetchone()
         if not approval or approval['invalidated'] or approval['packet_hash'] != attempt.packet_hash:
             raise HTTPException(status_code=403,detail='Exact packet not currently approved')
@@ -237,6 +250,7 @@ def authorize(attempt:Attempt):
 def unknown(result:UnknownResult):
     with store().connection() as db:
         db.execute('BEGIN IMMEDIATE')
+        store().lock_job(db,result.job_key)
         a=db.execute('SELECT status,browser_run_id FROM attempts WHERE job_key=?',(result.job_key,)).fetchone()
         if not a: raise HTTPException(status_code=404,detail='No attempt')
         if a['status']=='PROVIDER_CONFIRMED': raise HTTPException(status_code=409,detail='Receipt already confirmed')
@@ -251,6 +265,7 @@ def attest_receipt(data:VerifiedReceipt):
         raise HTTPException(status_code=409,detail='Independent provider and job identity check required')
     with store().connection() as db:
         db.execute('BEGIN IMMEDIATE')
+        store().lock_job(db,data.job_key)
         a=db.execute('SELECT packet_hash,status FROM attempts WHERE job_key=?',(data.job_key,)).fetchone()
         if not a or a['packet_hash'] != data.packet_hash:
             raise HTTPException(status_code=403,detail='Receipt not tied to authorized immutable packet')

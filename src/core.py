@@ -24,18 +24,33 @@ def role_key(candidate_id: str, company: str, provider_job_id: str) -> str:
 def packet_hash(job: dict[str, Any], cv_sha256: str, form_answers: dict[str, Any], notice_text: str) -> str:
     return sha({'job_key': role_key(job['candidate_id'], job['company'], job['provider_job_id']),
                 'jd_url': job['jd_url'], 'role': job['role'], 'lane': job['lane'],
+                'qualification_snapshot_sha256': sha(job),
                 'cv_sha256': cv_sha256, 'answers': form_answers, 'notice_text': notice_text})
 
 
 def eligibility_issues(job: dict[str, Any]) -> list[str]:
     issues = []
-    title = job.get('role', '').lower()
     if not job.get('official_live_jd_verified'):
         issues.append('official_live_jd_unverified')
     if not job.get('hard_requirements_verified') or not job.get('hard_fit_evidence'):
         issues.append('mandatory_skill_fit_unverified')
-    if job.get('prior_application_state', 'unknown') != 'clear_45d':
-        issues.append('45_day_deduplication_not_clear')
+    # The private canonical policy/ledger is authoritative. A recent-window
+    # check is intentionally insufficient, even for legacy stored job rows.
+    if job.get('prior_application_state', 'unknown') != 'clear_whole_history':
+        issues.append('whole_history_deduplication_not_clear')
+    if job.get('suppression_state', 'unknown') != 'clear':
+        issues.append('suppression_not_clear')
+    if job.get('qualification_state', 'unknown') != 'verified':
+        issues.append('private_policy_qualification_not_verified')
+    if not job.get('qualification_evidence_ref') or not job.get('ledger_revision'):
+        issues.append('qualification_provenance_missing')
+    try:
+        observed = datetime.fromisoformat(str(job['evidence_checked_at']).replace('Z', '+00:00'))
+        age = now_utc() - observed
+        if not timedelta(0) <= age <= timedelta(hours=24):
+            issues.append('qualification_evidence_stale_or_future')
+    except (KeyError, TypeError, ValueError):
+        issues.append('qualification_evidence_timestamp_invalid')
     if job.get('lane') == 'remote' and 'IN' not in job.get('hiring_countries', []):
         issues.append('india_hiring_unverified')
     if job.get('lane') == 'geographic' and not job.get('work_location_feasible'):

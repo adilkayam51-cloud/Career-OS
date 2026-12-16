@@ -31,11 +31,13 @@ def provision(monkeypatch, tmp_path):
 
 
 def a_job(lane='geographic'):
-    return {'candidate_id':'test-candidate', 'company':'Example Co', 'role':'Enterprise Partnerships Manager',
+    return {'candidate_id':'test-candidate', 'company':'Example Co', 'role':'Business Development Manager',
             'provider_job_id':'123456', 'jd_url':JOB_URL, 'lane':lane,
             'hiring_countries':['IN'], 'official_live_jd_verified':True,
-            'hard_requirements_verified':True, 'hard_fit_evidence':['verified B2B partner negotiations'],
-            'prior_application_state':'clear_45d', 'work_location_feasible':True,
+            'hard_requirements_verified':True, 'hard_fit_evidence':['verified B2B sales'],
+            'prior_application_state':'clear_whole_history', 'work_location_feasible':True,
+            'suppression_state':'clear', 'qualification_state':'verified',
+            'qualification_evidence_ref':'synthetic-fixture', 'ledger_revision':'test-revision',
             'evidence_checked_at':datetime.now(timezone.utc).isoformat()}
 
 
@@ -190,9 +192,12 @@ def test_changed_job_after_attempt_must_be_reconciled(monkeypatch,tmp_path):
 def test_bridge_fails_closed_and_no_browser_result_is_counted():
     from src.tinyfish_bridge import guarded_handoff,classify_browser_result
     role={'job_key':'x','provider_job_id':'123','jd_url':'https://example.com/job'}
-    import pytest
-    with pytest.raises(PermissionError):
+    try:
         guarded_handoff(approved_packet_hash='abc',actual_packet_hash='changed',status='AUTHORIZED',role=role,form={},run_id='run-1')
+    except PermissionError:
+        pass
+    else:
+        raise AssertionError('Changed packet must fail closed')
     handoff=guarded_handoff(approved_packet_hash='abc',actual_packet_hash='abc',status='AUTHORIZED',role=role,form={},run_id='run-1')
     assert handoff.approval_checked
     for obj in ({'run_id':'run-1','reported_success_url':'https://example.com/success'},
@@ -210,3 +215,25 @@ def test_gmail_classification_only_queues_for_independent_receipt_review():
     assert result['candidate_job_ids']==['1234']
     assert result['status']=='REVIEW_PROVIDER_EMAIL'
     assert not result['provider_confirmed']
+
+
+def test_legacy_dedupe_and_protected_fail_closed(monkeypatch,tmp_path):
+    provision(monkeypatch,tmp_path)
+    job=a_job(); job['prior_application_state']='clear_45d'
+    job['suppression_state']='protected'
+    result=client.post('/v1/jobs',json=job,headers=HEAD)
+    assert result.status_code==200
+    assert 'whole_history_deduplication_not_clear' in result.json()['blockers']
+    assert 'suppression_not_clear' in result.json()['blockers']
+    assert approve(result.json()['job_key']).status_code==409
+
+
+def test_qualification_staleness_rechecked_at_authorization(monkeypatch,tmp_path):
+    provision(monkeypatch,tmp_path)
+    key=get_job_key(); approved=approve(key).json()['packet_hash']
+    import src.core as core
+    future=datetime.now(timezone.utc)+timedelta(hours=25)
+    monkeypatch.setattr(core,'now_utc',lambda:future)
+    result=client.post('/v1/attempts/authorize',json={'job_key':key,'packet_hash':approved},headers=HEAD)
+    assert result.status_code==409
+    assert 'qualification_evidence_stale_or_future' in result.json()['detail']['eligibility_blockers']
